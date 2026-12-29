@@ -33,7 +33,14 @@ jobs:
             | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
           test -n "$UDID" || { echo "::error::no iPhone simulator on this runner"; exit 1; }
           xcodebuild test -project TVSRide.xcodeproj -scheme TVSRide \
-            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: Export the rendered screens
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-screens
+          path: ${{ runner.temp }}/screens
 
   testflight:
     if: startsWith(github.ref, 'refs/tags/ios-v')

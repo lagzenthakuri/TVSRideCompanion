@@ -9,7 +9,10 @@ final class ClusterLink: NSObject, ObservableObject {
     struct Discovery: Identifiable {
         let peripheral: CBPeripheral
         let name: String
-        let looksLikeCluster: Bool
+        let rssi: Int
+        let hasService: Bool
+        let hasClusterName: Bool
+        var looksLikeCluster: Bool { hasService || hasClusterName }
         var id: UUID { peripheral.identifier }
     }
 
@@ -23,6 +26,8 @@ final class ClusterLink: NSObject, ObservableObject {
         static let peripheralID = "peripheralID"
         static let peripheralName = "peripheralName"
         static let riderName = "riderName"
+        static let models = "modelByPeripheral"
+        static let lastModel = "lastModel"
     }
 
     private static let pingInterval: TimeInterval = 2
@@ -32,12 +37,16 @@ final class ClusterLink: NSObject, ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var isScanning = false
     @Published private(set) var discoveries: [Discovery] = []
-    @Published private(set) var telemetry = Telemetry()
     @Published private(set) var problem: String?
     @Published private(set) var savedName: String?
     @Published private(set) var riderName: String
+    @Published private(set) var model: VehicleModel
 
     let log = FrameLog()
+    let live = LiveData()
+    let prefs = Prefs()
+    let rides = RideLog()
+    let parking: ParkingRecorder
 
     private let defaults = UserDefaults.standard
     private var central: CBCentralManager?
@@ -48,14 +57,12 @@ final class ClusterLink: NSObject, ObservableObject {
     private var ticker: Timer?
     private var scanTimeout: Timer?
     private var lastPing = Date.distantPast
-    /// Frames arrive far faster than the UI needs. They fold in here and are
-    /// published at most ten times a second.
-    private var live = Telemetry()
-    private var lastPublish = Date.distantPast
 
     override init() {
         savedName = UserDefaults.standard.string(forKey: Key.peripheralName)
         riderName = UserDefaults.standard.string(forKey: Key.riderName) ?? ""
+        model = UserDefaults.standard.string(forKey: Key.lastModel).flatMap(VehicleModel.init) ?? .ntorq125
+        parking = ParkingRecorder(log: log)
         super.init()
     }
 
@@ -64,6 +71,20 @@ final class ClusterLink: NSObject, ObservableObject {
         guard central == nil else { return }
         UIDevice.current.isBatteryMonitoringEnabled = true
         central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    var statusLabel: String {
+        switch bluetooth {
+        case .poweredOff: return "Bluetooth off"
+        case .unauthorized: return "No access"
+        case .unsupported: return "Unavailable"
+        default: break
+        }
+        switch phase {
+        case .idle: return isScanning ? "Scanning" : "Disconnected"
+        case .connecting: return "Connecting"
+        case .connected: return "Connected"
+        }
     }
 
     // MARK: - Actions
@@ -88,8 +109,19 @@ final class ClusterLink: NSObject, ObservableObject {
         if central?.state == .poweredOn { central?.stopScan() }
     }
 
-    func connect(_ discovery: Discovery) {
+    /// The model chosen for this scooter before, else the last one used.
+    func savedModel(for id: UUID) -> VehicleModel {
+        let models = defaults.dictionary(forKey: Key.models) as? [String: String]
+        return models?[id.uuidString].flatMap(VehicleModel.init) ?? model
+    }
+
+    func connect(_ discovery: Discovery, as chosen: VehicleModel) {
         stopScan()
+        model = chosen
+        defaults.set(chosen.rawValue, forKey: Key.lastModel)
+        var models = defaults.dictionary(forKey: Key.models) as? [String: String] ?? [:]
+        models[discovery.id.uuidString] = chosen.rawValue
+        defaults.set(models, forKey: Key.models)
         defaults.set(discovery.id.uuidString, forKey: Key.peripheralID)
         defaults.set(discovery.name, forKey: Key.peripheralName)
         savedName = discovery.name
@@ -145,17 +177,21 @@ final class ClusterLink: NSObject, ObservableObject {
         central?.connect(target)
     }
 
+    /// Telemetry stays on screen, marked as old, until the next connection.
     private func clearLink() {
+        if phase == .connected {
+            live.publish()
+            rides.finish()
+            parking.rideEnded()
+        }
         ticker?.invalidate()
         ticker = nil
         writeCharacteristic = nil
         servicesAwaitingCharacteristics = 0
-        live = Telemetry()
-        telemetry = live
     }
 
     private func fail(_ message: String) {
-        log.info(message)
+        log.error(message)
         wantsConnection = false
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         clearLink()
@@ -167,19 +203,23 @@ final class ClusterLink: NSObject, ObservableObject {
         guard phase != .connected else { return }
         phase = .connected
         log.info("Connected")
+        rides.start()
+        parking.rideStarted()
         sendRiderName()
         sendPingIfDue(force: true)
         ticker?.invalidate()
         ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.sendPingIfDue()
-            self?.publishTelemetry()
+            self?.live.publish()
         }
     }
 
     private func sendRiderName() {
         // Blank is not sent: the cluster shows its own HELLO RIDER.
         guard phase == .connected, !Outbound.sanitize(riderName).isEmpty else { return }
-        write(Outbound.riderName(riderName))
+        // The name is personal and the log can be shared, so no frame dump.
+        write(Outbound.riderName(riderName), logged: false)
+        log.info("Sent the rider name")
     }
 
     private func sendPingIfDue(force: Bool = false) {
@@ -194,18 +234,13 @@ final class ClusterLink: NSObject, ObservableObject {
         ))
     }
 
-    private func write(_ bytes: [UInt8]) {
+    private func write(_ bytes: [UInt8], logged: Bool = true) {
         guard let peripheral, let characteristic = writeCharacteristic,
               peripheral.state == .connected else { return }
         let type: CBCharacteristicWriteType =
             characteristic.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         peripheral.writeValue(Data(bytes), for: characteristic, type: type)
-        log.frame("OUT", bytes)
-    }
-
-    private func publishTelemetry() {
-        lastPublish = Date()
-        if telemetry != live { telemetry = live }
+        if logged { log.frame("OUT", bytes) }
     }
 
     /// CoreBluetooth may report a base-range UUID in short or long form.
@@ -225,7 +260,7 @@ extension ClusterLink: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         bluetooth = central.state
         if central.state == .poweredOn {
-            reconnectSaved()
+            if prefs.autoConnect { reconnectSaved() }
         } else {
             // iOS invalidates every connection here without a disconnect callback.
             stopScan()
@@ -241,14 +276,18 @@ extension ClusterLink: CBCentralManagerDelegate {
         let advertised = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         guard let name = advertised ?? peripheral.name, !name.isEmpty,
               !discoveries.contains(where: { $0.id == peripheral.identifier }) else { return }
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         discoveries.append(Discovery(
-            peripheral: peripheral, name: name, looksLikeCluster: ClusterName.matches(name)
+            peripheral: peripheral, name: name, rssi: RSSI.intValue,
+            hasService: services.contains { Self.matches($0, GATT.service) },
+            hasClusterName: ClusterName.matches(name)
         ))
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard peripheral === self.peripheral else { return }
         log.info("GATT connected, discovering services")
+        live.reset()
         peripheral.discoverServices(nil)
     }
 
@@ -256,7 +295,7 @@ extension ClusterLink: CBCentralManagerDelegate {
         _ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?
     ) {
         guard peripheral === self.peripheral, wantsConnection else { return }
-        log.info("Connect failed: \(error?.localizedDescription ?? "unknown")")
+        log.warn("Connect failed: \(error?.localizedDescription ?? "unknown")")
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self, self.wantsConnection, self.phase == .connecting,
                   peripheral === self.peripheral, peripheral.state == .disconnected,
@@ -270,8 +309,13 @@ extension ClusterLink: CBCentralManagerDelegate {
     ) {
         // Deliberate disconnects have already been cleaned up.
         guard peripheral === self.peripheral, wantsConnection else { return }
-        log.info("Link lost: \(error?.localizedDescription ?? "closed by cluster"); waiting for the scooter")
+        log.warn("Link lost: \(error?.localizedDescription ?? "closed by cluster")")
         clearLink()
+        guard prefs.autoConnect else {
+            wantsConnection = false
+            phase = .idle
+            return
+        }
         phase = .connecting
         central.connect(peripheral)
     }
@@ -334,7 +378,7 @@ extension ClusterLink: CBPeripheralDelegate {
         }
         if let frame = FrameDecoder.decode(bytes) {
             live.apply(frame, at: Date())
-            if Date().timeIntervalSince(lastPublish) >= 0.1 { publishTelemetry() }
+            if phase == .connected, let km = live.connectedDistanceKm { rides.update(distanceKm: km) }
         }
         // In the background timers stall, but each inbound frame wakes the app,
         // so the keepalive rides on them too.

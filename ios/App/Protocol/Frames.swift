@@ -9,7 +9,9 @@ import Foundation
 enum Field {
     case speed, odometer, fuelLevel, averageSpeed, topSpeed, engineRPM
     case serviceReminder, milBlinkCode, vehicleDiagnostics
-    case engineTemperature
+    case engineTemperature, batteryVoltage
+    case timeTo60, softwareVersion
+    case averageEconomy, instantEconomy, distanceToEmpty
 }
 
 struct FieldSpec {
@@ -41,15 +43,23 @@ enum FrameDecoder {
             FieldSpec(field: .fuelLevel, offset: 6),
             FieldSpec(field: .averageSpeed, offset: 7),
             FieldSpec(field: .topSpeed, offset: 9),
+            FieldSpec(field: .timeTo60, offset: 13),
             FieldSpec(field: .engineRPM, offset: 17, length: 2),
         ],
         0x11: [
             FieldSpec(field: .serviceReminder, offset: 4),
+            FieldSpec(field: .softwareVersion, offset: 7),
             FieldSpec(field: .milBlinkCode, offset: 8),
             FieldSpec(field: .vehicleDiagnostics, offset: 10),
         ],
         0x18: [
             FieldSpec(field: .engineTemperature, offset: 8),
+            FieldSpec(field: .batteryVoltage, offset: 11),
+        ],
+        0x19: [
+            FieldSpec(field: .averageEconomy, offset: 8),
+            FieldSpec(field: .instantEconomy, offset: 9),
+            FieldSpec(field: .distanceToEmpty, offset: 11, length: 2),
         ],
     ]
 

@@ -17,6 +17,12 @@ struct Telemetry: Equatable {
     var serviceDue: Bool?
     var milOn: Bool?
     var milBlinkCode: Int?
+    var timeTo60Sec: Double?
+    var softwareVersion: String?
+    var batteryVolts: Double?
+    var averageEconomyKmpl: Int?
+    var instantEconomyKmpl: Int?
+    var distanceToEmptyKm: Int?
     var lastFrameAt: Date?
 
     /// Nil if the odometer went backwards (cluster reset or swap).
@@ -49,12 +55,19 @@ struct Telemetry: Equatable {
             averageSpeedKmh = v[.averageSpeed] ?? averageSpeedKmh
             topSpeedKmh = v[.topSpeed] ?? topSpeedKmh
             engineRPM = v[.engineRPM] ?? engineRPM
+            timeTo60Sec = v[.timeTo60].map { Double($0) / 10 } ?? timeTo60Sec
         case 0x11:
             serviceDue = v[.serviceReminder].map { $0 != 0 } ?? serviceDue
             milOn = v[.vehicleDiagnostics].map { $0 & 0x04 != 0 } ?? milOn
             milBlinkCode = v[.milBlinkCode] ?? milBlinkCode
+            softwareVersion = v[.softwareVersion].map { String(format: "0x%X", $0) } ?? softwareVersion
         case 0x18:
             engineTempC = v[.engineTemperature] ?? engineTempC
+            batteryVolts = v[.batteryVoltage].map { Double($0) / 10 } ?? batteryVolts
+        case 0x19:
+            averageEconomyKmpl = v[.averageEconomy] ?? averageEconomyKmpl
+            instantEconomyKmpl = v[.instantEconomy] ?? instantEconomyKmpl
+            distanceToEmptyKm = v[.distanceToEmpty] ?? distanceToEmptyKm
         default:
             break
         }

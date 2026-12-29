@@ -29,8 +29,9 @@ targets:
         LSRequiresIPhoneOS: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [bluetooth-central]
+        UIBackgroundModes: [bluetooth-central, location]
         NSBluetoothAlwaysUsageDescription: TVSRide connects to your scooter's instrument cluster to show live ride data.
+        NSLocationWhenInUseUsageDescription: TVSRide saves where your scooter was parked, on this iPhone only.
         # No cryptography is used, so uploads skip the export-compliance question.
         ITSAppUsesNonExemptEncryption: false
     scheme:

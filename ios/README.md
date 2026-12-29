@@ -1,10 +1,16 @@
 # TVSRide for iOS
 
-A SwiftUI dashboard for the TVS Ntorq and Raider clusters: finds the scooter,
-connects, shows live telemetry, and sends the rider name and clock.
+A SwiftUI port of the Android app for the Ntorq and Raider clusters: the same
+Home, More, Overview and Log tabs, plus local ride history and the last parked
+spot. It sends the rider name and clock to the cluster.
 
 Not included, because iOS does not let an app do it: mirroring another app's
-navigation, and showing the caller's number or SMS.
+navigation, and showing the caller or messages. Models with a different frame
+table (Jupiter, Apache, iQube) are not ported.
+
+The screens follow `app/src/main/java/dev/tvsopen/ui`. The icon is
+`ic_launcher_foreground.xml` cropped to the middle 72 of 108 units, which is
+what an Android launcher shows.
 
 The protocol code is a Swift port of `app/src/main/java/dev/tvsopen/protocol`.
 A change to a byte layout there must be made here too.

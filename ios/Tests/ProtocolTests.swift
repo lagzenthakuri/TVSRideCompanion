@@ -56,6 +56,19 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(t.milBlinkCode, 3)
     }
 
+    func testSecondaryTelemetry() {
+        let t = telemetry(
+            frame(0x10, [13: 73]), frame(0x11, [7: 0x1F]),
+            frame(0x18, [11: 126]), frame(0x19, [8: 41, 9: 38, 11: 0x01, 12: 0x02])
+        )
+        XCTAssertEqual(t.timeTo60Sec, 7.3)
+        XCTAssertEqual(t.softwareVersion, "0x1F")
+        XCTAssertEqual(t.batteryVolts, 12.6)
+        XCTAssertEqual(t.averageEconomyKmpl, 41)
+        XCTAssertEqual(t.instantEconomyKmpl, 38)
+        XCTAssertEqual(t.distanceToEmptyKm, 258)
+    }
+
     func testMalformedFramesAreRejected() {
         XCTAssertNil(FrameDecoder.decode([UInt8](repeating: 0, count: 20)))
         XCTAssertNil(FrameDecoder.decode([0x5A, 0x10]))
